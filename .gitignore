@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+audio/sweep/
+audio/*_ours*.wav
+audio/*-denoised.wav
+.DS_Store

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denoiser Engine — Spectral De-noise Lab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%230c0f11' stroke='%235eead4' stroke-width='2'/%3E%3Cpath d='M8 16h4l3-7 4 14 3-7h2' fill='none' stroke='%235eead4' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="mark" aria-hidden="true">◈</div>
+    <div>
+      <h1>Denoiser Engine</h1>
+      <p>A self-contained spectral noise reducer · original DSP</p>
+    </div>
+  </div>
+  <div class="badges">
+    <span class="badge on">100% JavaScript</span>
+    <span class="badge">STFT · Wiener · masking</span>
+    <span class="badge">mono/stereo · any rate</span>
+  </div>
+</header>
+
+<main>
+  <section class="stage" aria-label="Audio workspace">
+    <div class="filebar">
+      <label class="dropzone" id="dropzone">
+        <span aria-hidden="true">＋</span> Drop audio or choose a file
+        <input type="file" id="file" accept="audio/*">
+      </label>
+      <button class="btn" id="demo">Load demo voice</button>
+      <span class="filemeta" id="filemeta">no audio loaded</span>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Spectrogram</h2>
+        <div class="legend" aria-hidden="true">
+          <span><i class="l-in"></i>input</span>
+          <span><i class="l-noise"></i>noise profile</span>
+          <span><i class="l-out"></i>gain</span>
+        </div>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="spec" role="img" aria-label="Spectrogram. Drag across the noise-only part to select a learn region."></canvas>
+        <canvas id="wave" role="img" aria-label="Waveform of the loaded audio."></canvas>
+      </div>
+      <div class="selection-bar">
+        <strong>Noise region</strong>
+        <label class="sr-only" for="selStart">Selection start in seconds</label>
+        <input class="num" id="selStart" type="number" min="0" step="0.01" value="0" aria-label="Selection start, seconds"> –
+        <label class="sr-only" for="selEnd">Selection end in seconds</label>
+        <input class="num" id="selEnd" type="number" min="0" step="0.01" value="0" aria-label="Selection end, seconds"> s
+        <button class="btn small" id="learn">Learn profile</button>
+        <button class="btn small ghost" id="autoLearn">Auto (quietest frames)</button>
+        <span class="filemeta" id="selmeta" style="margin-left:auto"></span>
+      </div>
+    </div>
+
+    <div class="panel transport">
+      <button class="btn primary" id="play">▶ Play</button>
+      <button class="btn" id="ab-orig" aria-pressed="false">Original</button>
+      <button class="btn" id="ab-out" aria-pressed="true">Denoised</button>
+      <button class="btn" id="ab-res" aria-pressed="false">Residual</button>
+      <span class="spacer"></span>
+      <span class="time" id="clock">0:00 / 0:00</span>
+      <button class="btn" id="download" disabled>Download</button>
+      <div class="status" id="status" role="status" aria-live="polite"><span class="dot"></span><span id="statusText">Load audio to begin.</span></div>
+    </div>
+
+  </section>
+
+  <aside class="controls" aria-label="Controls">
+    <section class="panel">
+      <h2>Reduction</h2>
+      <div class="row"><label for="reduction">Amount</label><output id="reductionOut">24 dB</output></div>
+      <input id="reduction" type="range" min="0" max="40" step="1" value="24">
+      <div class="row"><label for="threshold">Threshold</label><output id="thresholdOut">0 dB</output></div>
+      <input id="threshold" type="range" min="-6" max="6" step="0.5" value="0">
+      <div class="row"><label for="tonal">Tonal reduction</label><output id="tonalOut">12 dB</output></div>
+      <input id="tonal" type="range" min="0" max="40" step="1" value="12">
+      <div class="row"><label for="knee">Knee</label><output id="kneeOut">1.5</output></div>
+      <input id="knee" type="range" min="1" max="8" step="0.1" value="1.5">
+    </section>
+
+    <section class="panel">
+      <h2>Time &amp; frequency</h2>
+      <div class="field">
+        <label for="fft">Window (FFT size)</label>
+        <select class="select" id="fft">
+          <option value="6">6 ms · 512 smp</option>
+          <option value="12">12 ms · 1024 smp</option>
+          <option value="25">25 ms · 1024 smp</option>
+          <option value="50" selected>50 ms · 2048 smp</option>
+          <option value="100">100 ms · 4096 smp</option>
+          <option value="200">200 ms · 8192 smp</option>
+          <option value="400">400 ms · 16384 smp</option>
+        </select>
+      </div>
+      <div class="row"><label for="smoothing">Spectral smoothing</label><output id="smoothingOut">5.0</output></div>
+      <input id="smoothing" type="range" min="0" max="10" step="0.5" value="5">
+      <div class="row"><label for="release">Release</label><output id="releaseOut">80 ms</output></div>
+      <input id="release" type="range" min="5" max="350" step="5" value="80">
+      <label class="check"><input id="multires" type="checkbox"><span class="box" aria-hidden="true"></span>Multi-resolution gains</label>
+      <div class="field">
+        <label for="mode">Gain rule</label>
+        <select class="select" id="mode">
+          <option value="wiener" selected>Wiener (decision-directed)</option>
+          <option value="subtract">Power subtraction</option>
+        </select>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Residual &amp; artifacts</h2>
+      <div class="row"><label for="artifact">Artifact control</label><output id="artifactOut">7.0</output></div>
+      <input id="artifact" type="range" min="0" max="10" step="0.5" value="7">
+      <div class="row"><label for="whitening">Whitening</label><output id="whiteningOut">5.0</output></div>
+      <input id="whitening" type="range" min="0" max="10" step="0.5" value="5">
+      <div class="row"><label for="masking">Psychoacoustic masking</label><output id="maskingOut">10.0</output></div>
+      <input id="masking" type="range" min="0" max="10" step="0.5" value="10">
+      <label class="check"><input id="noiseOnly" type="checkbox"><span class="box" aria-hidden="true"></span>Output noise only</label>
+    </section>
+
+    <section class="panel">
+      <h2>Response</h2>
+      <canvas id="curve" role="img" aria-label="Average input spectrum, learned noise profile, and applied gain."></canvas>
+      <div class="metrics">
+        <div class="metric"><b id="mNoise">—</b><span>noise floor Δ</span></div>
+        <div class="metric"><b id="mSpeech">—</b><span>level Δ</span></div>
+        <div class="metric"><b id="mFft">—</b><span>window (smp)</span></div>
+        <div class="metric"><b id="mTime">—</b><span>process time</span></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Pipeline</h2>
+      <p style="margin:0;color:var(--muted);font-size:11.5px;line-height:1.6">
+        STFT → learn a per-bin noise floor → threshold → Wiener gain with
+        decision-directed smoothing → optional Bark masking and tonal
+        protection → ISTFT overlap-add.
+      </p>
+      <p style="margin:8px 0 0;color:var(--faint);font-size:10.5px;line-height:1.6">
+        <a href="../NOTES.md" style="color:var(--accent)">NOTES.md</a> has the
+        algorithm, parameter mapping and the measured limits.
+      </p>
+    </section>
+  </aside>
+</main>
+
+<footer>
+  <b>Denoiser Engine.</b> An independent, original implementation of spectral
+  noise reduction. No third-party binaries, models or presets are included.
+  Run it anywhere a modern browser or Node runs.
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
